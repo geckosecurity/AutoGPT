@@ -1,3 +1,6 @@
+import os
+import subprocess
+import tempfile
 from enum import Enum
 from typing import Literal
 
@@ -12,6 +15,9 @@ from backend.data.model import (
     SchemaField,
 )
 from backend.integrations.providers import ProviderName
+
+# Environment flag for local execution mode - useful for development
+USE_LOCAL_EXECUTOR = os.getenv("USE_LOCAL_EXECUTOR", "false").lower() == "true"
 
 TEST_CREDENTIALS = APIKeyCredentials(
     id="01234567-89ab-cdef-0123-456789abcdef",
@@ -34,6 +40,31 @@ class ProgrammingLanguage(Enum):
     BASH = "bash"
     R = "r"
     JAVA = "java"
+
+
+def _execute_locally(code: str, language: ProgrammingLanguage, timeout: int = 300):
+    """
+    Execute code locally without sandbox for faster development iteration.
+    This bypasses E2B for local testing purposes.
+    """
+    if language == ProgrammingLanguage.PYTHON:
+        cmd = ["python", "-c", code]
+    elif language == ProgrammingLanguage.JAVASCRIPT:
+        cmd = ["node", "-e", code]
+    elif language == ProgrammingLanguage.BASH:
+        cmd = ["bash", "-c", code]
+    else:
+        raise ValueError(f"Local execution not supported for {language}")
+
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        shell=False,
+    )
+
+    return result.stdout.strip(), result.stdout, result.stderr
 
 
 class CodeExecutionBlock(Block):
@@ -132,6 +163,10 @@ class CodeExecutionBlock(Block):
         api_key: str,
         template_id: str,
     ):
+        # Use local execution if enabled - much faster for development
+        if USE_LOCAL_EXECUTOR:
+            return _execute_locally(code, language, timeout)
+
         try:
             sandbox = None
             if template_id:
@@ -312,6 +347,11 @@ class InstantiationBlock(Block):
         api_key: str,
         template_id: str,
     ):
+        # Use local execution if enabled - much faster for development
+        if USE_LOCAL_EXECUTOR:
+            response, stdout, stderr = _execute_locally(code, language, timeout)
+            return "local-sandbox", response, stdout, stderr
+
         try:
             sandbox = None
             if template_id:
@@ -416,6 +456,10 @@ class StepExecutionBlock(Block):
         language: ProgrammingLanguage,
         api_key: str,
     ):
+        # Use local execution if enabled
+        if USE_LOCAL_EXECUTOR:
+            return _execute_locally(code, language)
+
         try:
             sandbox = await AsyncSandbox.connect(sandbox_id=sandbox_id, api_key=api_key)
             if not sandbox:
